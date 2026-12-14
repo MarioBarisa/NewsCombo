@@ -9,6 +9,13 @@ export const useThemeStore = defineStore('theme', () => {
   const MAX_FONT_SCALE = 1.4
 
   const fontScale = ref(DEFAULT_FONT_SCALE)
+  const backdropMotion = ref(localStorage.getItem('newscombo-backdrop-motion') !== 'false')
+
+  function toggleBackdropMotion() {
+    backdropMotion.value = !backdropMotion.value
+    localStorage.setItem('newscombo-backdrop-motion', String(backdropMotion.value))
+  }
+
   const timelineAnimations = ref(localStorage.getItem('newscombo-timeline-animations') !== 'false')
 
   const setTimelineAnimations = (enabled) => {
@@ -101,10 +108,13 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   return {
+    backdropMotion,
+    toggleBackdropMotion,
     timelineAnimations,
     setTimelineAnimations,
     availableThemes,
     currentTheme,
+    applyTheme,
     setTheme,
     initTheme,
     fontScale,

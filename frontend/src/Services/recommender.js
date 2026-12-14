@@ -10,7 +10,7 @@ export const COMBO_CONFIG = {
   alpha: { heart: 0.35, dislike: 0.5, open: 0.08, bookmark: 0.25 },
 
   // vrijednost signala
-  value: { heart: 1.0, unheart: -1.0, dislike: -1.0, undislike: 1.0, open: 0.2, bookmark: 0.5 },
+  value: { heart: 1.0, dislike: -1.0, open: 0.2, bookmark: 0.5 },
 
   // pola snage interesa izgubi se nakon halfLifeMs
   halfLifeMs: 14 * 24 * 60 * 60 * 1000, // 14 dana
@@ -61,7 +61,7 @@ export function tokenizeTitle(title) {
   const out = [];
   for (const w of normalized.split(/[^a-z]+/)) {
     if (w.length < COMBO_CONFIG.minTokenLen) continue;
-    if (STOPWORDS.has(w)) continue;
+    if (STOPWORDS.has(w) || out.includes(w)) continue;
     out.push(w);
     if (out.length >= COMBO_CONFIG.maxTokensPerTitle) break;
   }
@@ -109,7 +109,7 @@ export function extractDomain(domainOrLink) {
 
 const decayFactor = (entryT, now) => Math.pow(2, -Math.max(0, now - entryT) / COMBO_CONFIG.halfLifeMs);
 
-const effScore = (entry, now) => (entry ? clamp(entry.s * decayFactor(entry.t, now), -1, 1) : 0);
+const effScore = (entry, now) => (Number.isFinite(entry?.s) ? clamp(entry.s * decayFactor(entry.t, now), -1, 1) : 0);
 
 // lazy zaboravljanje cijelog profila (mutira, t -> now)
 export function decayProfile(profile, now = Date.now()) {
@@ -126,10 +126,10 @@ export function decayProfile(profile, now = Date.now()) {
 
 // EMA update ključa
 function bump(map, key, value, alpha, now, trackCount) {
-  if (!key) return;
+  if (!key || Object.hasOwn(Object.prototype, key)) return;
   const e = map[key];
   if (e) {
-    e.s = clamp((1 - alpha) * e.s + alpha * value, -1, 1);
+    e.s = clamp((1 - alpha) * effScore(e, now) + alpha * value, -1, 1);
     e.t = now;
     if (trackCount && typeof e.n === 'number') e.n += 1;
   } else {
@@ -144,32 +144,38 @@ function enforceCap(map, cap) {
   for (let i = 0; i < keys.length - cap; i++) delete map[keys[i]];
 }
 
-// zabilježi signal: heart | unheart | dislike | undislike | open | bookmark (mutira profil)
-export function applySignal(profile, type, article, now = Date.now()) {
+// Bez sadržaja članaka i URL-ova.
+const histories = new WeakMap();
+
+export function bookmarkHistory(profile) {
+  const history = histories.get(profile);
+  if (!history?.signals.some(item => item.type === 'bookmark')) return;
+  return history;
+}
+
+export function restoreBookmarkHistory(profile, history) {
+  if (!history?.base || !Array.isArray(history.signals)) return;
+  if (history.signals.length > COMBO_CONFIG.caps.hb) return;
+  for (const item of history.signals) {
+    if (!Array.isArray(item?.tokens) || !Object.hasOwn(COMBO_CONFIG.alpha, item.type)) return;
+  }
+  histories.set(profile, history);
+}
+
+function addSignal(profile, signal) {
+  const { type, key, domain, category, tokens, now } = signal;
   const value = COMBO_CONFIG.value[type];
-  if (value === undefined || !article || !profile) return profile;
-
-  const alpha = COMBO_CONFIG.alpha[type.replace(/^un/, '')] ?? COMBO_CONFIG.alpha[type];
-  const domain = extractDomain(article.domain || article.link);
-  const category = article.category || 'ostalo';
-  const tokens = tokenizeTitle(article.title);
-
+  const alpha = COMBO_CONFIG.alpha[type];
   bump(profile.src, domain, value, alpha, now, true);
   bump(profile.cat, category, value, alpha, now, false);
-  for (const t of tokens) bump(profile.top, t, value, alpha, now, false);
+  for (const token of tokens) bump(profile.top, token, value, alpha, now, false);
 
-  if (type === 'heart') profile.st.likes += 1;
-  else if (type === 'unheart') profile.st.likes = Math.max(0, profile.st.likes - 1);
-  else if (type === 'dislike') profile.st.dislikes += 1;
-  else if (type === 'undislike') profile.st.dislikes = Math.max(0, profile.st.dislikes - 1);
-  else if (type === 'open') profile.st.opens += 1;
-
-  const key = hashLink(article.link || article.title || '');
-  if (type === 'heart' && !profile.hb.includes(key)) profile.hb.push(key);
-  if (type === 'unheart') {
-    const idx = profile.hb.indexOf(key);
-    if (idx !== -1) profile.hb.splice(idx, 1);
+  if (type === 'heart') {
+    profile.st.likes++;
+    profile.hb.push(key);
   }
+  if (type === 'dislike') profile.st.dislikes++;
+  if (type === 'open') profile.st.opens++;
 
   enforceCap(profile.src, COMBO_CONFIG.caps.src);
   enforceCap(profile.top, COMBO_CONFIG.caps.top);
@@ -177,6 +183,84 @@ export function applySignal(profile, type, article, now = Date.now()) {
   while (profile.hb.length > COMBO_CONFIG.caps.hb) profile.hb.shift();
 
   profile.updatedAt = now;
+  return profile;
+}
+
+// Stariji agregati nemaju redoslijed reakcija.
+function undoOlderSignal(profile, signal) {
+  const { type, key, domain, category, tokens } = signal;
+  const alpha = COMBO_CONFIG.alpha[type];
+  const value = COMBO_CONFIG.value[type];
+  function undo(map, name) {
+    if (!Object.hasOwn(map, name)) return;
+    const entry = map[name];
+    if (entry.n > 0) entry.n--;
+    if (entry.s * value <= 0) return;
+    const previous = (entry.s - alpha * value) / (1 - alpha);
+    entry.s = previous * value > 0 ? previous : 0;
+    if (!entry.s && !entry.n) delete map[name];
+  }
+  undo(profile.src, domain);
+  undo(profile.cat, category);
+  for (const token of tokens) undo(profile.top, token);
+  if (type === 'heart') {
+    profile.hb = profile.hb.filter(hash => hash !== key);
+    profile.st.likes = Math.max(0, profile.st.likes - 1);
+  } else if (type === 'dislike') {
+    profile.st.dislikes = Math.max(0, profile.st.dislikes - 1);
+  }
+}
+
+export function applySignal(profile, type, article, now = Date.now()) {
+  if (!profile || !article || typeof type !== 'string') return profile;
+  return applyPreparedSignal(profile, prepareSignal(type, article, now));
+}
+
+export function prepareSignal(type, article, now = Date.now()) {
+  const undo = type.startsWith('un');
+  const action = undo ? type.slice(2) : type;
+  const key = hashLink(article.link || article.guid || article.title);
+  return {
+    undo,
+    key: action === 'open' ? undefined : key,
+    type: action, now,
+    domain: extractDomain(article.domain || article.link),
+    category: article.category || 'ostalo',
+    tokens: tokenizeTitle(article.title),
+  };
+}
+
+export function applyPreparedSignal(profile, signal) {
+  const { type: action, key, undo, now } = signal;
+  if (!Object.hasOwn(COMBO_CONFIG.alpha, action)) return profile;
+  if (action === 'heart') {
+    const liked = profile.hb.includes(key);
+    if (liked && !undo) return profile;
+    if (!liked && undo) return profile;
+  }
+
+  let history = histories.get(profile);
+  if (!history) {
+    history = { base: JSON.parse(JSON.stringify(profile)), signals: [] };
+    histories.set(profile, history);
+  }
+  if (!undo) {
+    if (history.signals.length >= COMBO_CONFIG.caps.hb) {
+      addSignal(history.base, history.signals.shift());
+    }
+    history.signals.push(signal);
+    return addSignal(profile, signal);
+  }
+
+  // Ponovi ostale signale izvornim redom.
+  const index = history.signals.findLastIndex(item => item.key === key && item.type === action);
+  if (index >= 0) history.signals.splice(index, 1);
+  else if (action === 'bookmark' || action === 'open') return profile;
+  else undoOlderSignal(history.base, signal);
+  const restored = structuredClone(history.base);
+  for (const item of history.signals) addSignal(restored, item);
+  restored.updatedAt = now;
+  Object.assign(profile, restored);
   return profile;
 }
 
@@ -194,7 +278,7 @@ export function scoreArticle(profile, article, now = Date.now()) {
   const matched = [];
   for (const tok of tokenizeTitle(article.title)) {
     const entry = profile.top[tok];
-    if (entry) matched.push({ tok, s: effScore(entry, now) });
+    if (Object.hasOwn(profile.top, tok)) matched.push({ tok, s: effScore(entry, now) });
   }
   // najjači 3 tokena (po |s|), prosjek predznacnih vrijednosti
   matched.sort((x, y) => Math.abs(y.s) - Math.abs(x.s));
@@ -242,7 +326,7 @@ export function rankFeed(articles, profile, now = Date.now()) {
 
   // cold start: personalizacija od prve interakcije
   const st = profile?.st;
-  if (!st || st.likes + st.dislikes + st.opens === 0) {
+  if (!st || (!profile.manual && st.likes + st.dislikes + st.opens === 0)) {
     return items.map((item) => item.article);
   }
 

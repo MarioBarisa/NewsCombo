@@ -1,6 +1,5 @@
-export function sessionUserId() {
+export function sessionUserId(token = localStorage.getItem('token')) {
   try {
-    const token = localStorage.getItem('token');
     const payload = token?.split('.')[1];
     if (payload) {
       const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));

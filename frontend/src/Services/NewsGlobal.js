@@ -2,6 +2,7 @@ import { ref, computed } from 'vue';
 import { useFeedsStore } from '../stores/feedStore';
 import { API_URL } from '../config.js';
 import { hashLink } from './recommender.js';
+import { createContentLimiter, MAX_STORED_CHARS, serializeNews } from './newsCache.js';
 import { sessionUserId } from './sessionStorage.js';
 import { plainText, safeArticleUrl, sanitizeContent } from './articleHtml.js';
 
@@ -38,8 +39,18 @@ function emptySnapshot(key) {
 
 function readCache(key) {
   try {
-    const snapshot = JSON.parse(localStorage.getItem(key));
-    if (snapshot?.key === key && Array.isArray(snapshot.items) && Date.now() - snapshot.timestamp < CACHE_DURATION) return snapshot;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    if (raw.length > MAX_STORED_CHARS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    const snapshot = JSON.parse(raw);
+    if (snapshot?.key === key && Array.isArray(snapshot.items)) {
+      // Stara verzija rezala je nakon 300.
+      const truncated = !snapshot.complete && snapshot.items.length >= 300;
+      if (!truncated && Date.now() - snapshot.timestamp < CACHE_DURATION) return snapshot;
+    }
     localStorage.removeItem(key);
   } catch {}
   return null;
@@ -47,15 +58,22 @@ function readCache(key) {
 
 function saveCache(snapshot) {
   try {
-    localStorage.setItem(snapshot.key, JSON.stringify(snapshot));
+    const data = serializeNews(snapshot);
     const indexKey = `${CACHE_PREFIX}:${sessionUserId()}:index`;
     let index = JSON.parse(localStorage.getItem(indexKey) || '[]');
     if (!Array.isArray(index)) index = [];
     index = index.filter(key => key !== snapshot.key);
-    index.push(snapshot.key);
-    while (index.length > 4) localStorage.removeItem(index.shift());
+    if (data) {
+      while (index.length >= 4) localStorage.removeItem(index.shift());
+      localStorage.setItem(snapshot.key, data);
+      index.push(snapshot.key);
+    } else {
+      localStorage.removeItem(snapshot.key);
+    }
     localStorage.setItem(indexKey, JSON.stringify(index));
-  } catch {}
+  } catch (error) {
+    console.warn('RSS predmemorija nije spremljena.', error);
+  }
 }
 
 function normalizeItem(item, feed, categoryId, feedImage) {
@@ -82,6 +100,17 @@ function normalizeItem(item, feed, categoryId, feedImage) {
   };
 }
 
+async function readRssBatch(response) {
+  if (!response.ok) {
+    const error = new Error(`Dohvat nije uspio (${response.status})`);
+    error.retryable = response.status >= 500;
+    throw error;
+  }
+  const data = await response.json();
+  if (!Array.isArray(data.feeds)) throw new Error('Neispravan odgovor izvora');
+  return data.feeds;
+}
+
 async function fetchRssBatch(urls, force, signal) {
   const token = localStorage.getItem('token');
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -97,14 +126,7 @@ async function fetchRssBatch(urls, force, signal) {
         body: JSON.stringify({ urls, force }),
         signal: controller.signal
       });
-      if (!response.ok) {
-        const error = new Error(`Dohvat nije uspio (${response.status})`);
-        error.retryable = response.status >= 500;
-        throw error;
-      }
-      const data = await response.json();
-      if (!Array.isArray(data.feeds)) throw new Error('Neispravan odgovor izvora');
-      return data.feeds;
+      return await readRssBatch(response);
     } catch (error) {
       if (signal.aborted) throw error;
       if (attempt === 1 || error.retryable === false) throw error;
@@ -127,6 +149,8 @@ async function loadNews(categoryId, force, priorityFeedId) {
   if (currentJob && !force) return currentJob.promise;
   if (currentJob) currentJob.controller.abort();
   if (!force) {
+    const recent = snapshots.value[key];
+    if (recent?.status === 'ready' && Date.now() - recent.timestamp < CACHE_DURATION) return recent;
     const cached = readCache(key);
     if (cached) {
       snapshots.value[key] = cached;
@@ -161,6 +185,7 @@ async function loadNews(categoryId, force, priorityFeedId) {
   job.promise = (async () => {
     const items = [];
     const seen = new Set();
+    const limitContent = createContentLimiter();
     let succeeded = 0;
     try {
       const urls = [...new Set(feeds.map(feed => feed.url))];
@@ -170,7 +195,7 @@ async function loadNews(categoryId, force, priorityFeedId) {
         try {
           results = await fetchRssBatch(chunk, force, controller.signal);
         } catch (error) {
-          if (controller.signal.aborted) throw error;
+          if (!ownsRequest()) return { ...emptySnapshot(key), status: 'cancelled' };
           results = chunk.map(url => ({ url, success: false, error: error.message }));
         }
         if (!ownsRequest()) return { ...emptySnapshot(key), status: 'cancelled' };
@@ -187,12 +212,12 @@ async function loadNews(categoryId, force, priorityFeedId) {
             const item = normalizeItem(raw, feed, categoryId, result.feedImage);
             if (seen.has(item.guid)) continue;
             seen.add(item.guid);
-            items.push(item);
+            items.push(limitContent(item));
           }
         }
         items.sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0));
         if (succeeded > 0) {
-          snapshot.items = items.slice(0, 300);
+          snapshot.items = items;
           snapshot.stale = false;
         }
         snapshot.progress = Math.round(Math.min(offset + chunk.length, urls.length) / urls.length * 100);
@@ -202,6 +227,7 @@ async function loadNews(categoryId, force, priorityFeedId) {
       snapshot.error = snapshot.status === 'error' ? 'Nije moguće učitati vijesti. Pokušajte ponovno.' : null;
       snapshot.progress = 100;
       snapshot.timestamp = Date.now();
+      snapshot.complete = true;
       publish();
       if (ownsRequest() && snapshot.status === 'ready') saveCache(snapshot);
       const keys = Object.keys(snapshots.value);
@@ -277,4 +303,32 @@ export function useNewsGlobal(category = () => useFeedsStore().selectedCategoryI
     newsBySource,
     fetchNews, refreshNews, getMockNews
   };
+}
+
+// Provjera ne mijenja prikazane članke.
+export async function countNewArticles(feeds, current, signal) {
+  const known = new Set();
+  const newest = new Map();
+  for (const article of current) {
+    known.add(article.guid);
+    const time = Date.parse(article.pubDate) || 0;
+    newest.set(article.feedId, Math.max(time, newest.get(article.feedId) || 0));
+  }
+  let count = 0;
+  for (let offset = 0; offset < feeds.length; offset += BATCH_SIZE) {
+    const group = feeds.slice(offset, offset + BATCH_SIZE);
+    const results = await fetchRssBatch(group.map(feed => feed.url), false, signal);
+    for (const feed of group) {
+      const result = results.find(item => item.url === feed.url);
+      if (!result?.success) continue;
+      for (const item of result.items) {
+        const guid = feed.id + ':' + (item.guid || item.id || item.link);
+        if (known.has(guid)) continue;
+        if (Date.parse(item.pubDate) < newest.get(feed.id)) continue;
+        known.add(guid);
+        count++;
+      }
+    }
+  }
+  return count;
 }

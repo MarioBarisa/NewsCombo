@@ -1,5 +1,5 @@
 <template>
-  <div class="navbar shadow-lg sticky top-0 z-50">
+  <div class="navbar bg-base-100 border-b border-base-300 shadow-sm sticky top-0 z-50 shrink-0">
     <div class="flex-1">
       <router-link to="/" class="link inline-flex items-center min-h-10 rounded-field px-2 py-1 sm:px-4 sm:py-2 text-xl font-semibold no-underline active:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-content">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24"
@@ -10,6 +10,8 @@
         NewsCombo
       </router-link>
     </div>
+    <QuickSearch />
+    <ActionToast />
     <!-- ime + avatar u horizontalnom redu -->
     <div class="flex items-center ml-auto">
       <span v-if="displayName" class="hidden md:block text-sm font-semibold mr-2 opacity-80 select-none max-w-40 truncate">
@@ -109,6 +111,9 @@
 </template>
 
 <script setup>
+import { defineAsyncComponent } from 'vue';
+const QuickSearch = defineAsyncComponent(() => import('./QuickSearch.vue'));
+import ActionToast from './ActionToast.vue';
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useAuthStore } from '../stores/authStore';
 import { useRouter, useRoute } from 'vue-router';
@@ -273,7 +278,7 @@ onUnmounted(() => {
 
 @supports (padding-top: env(safe-area-inset-top)) {
   .navbar {
-    padding-top: env(safe-area-inset-top);
+    padding-top: calc(0.5rem + env(safe-area-inset-top));
   }
 }
 

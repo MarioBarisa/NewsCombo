@@ -49,7 +49,7 @@ async function startNC() {
         app.use('/api', createAuthRoutes(db));
         
         // zaštićene rute
-        app.use(authMiddleware);
+        app.use(authMiddleware(db));
         app.use(createNewsRoutes(db));
         app.use(createBookmarkRoutes(db));
         app.use('/api', createAIRoutes(db)); 

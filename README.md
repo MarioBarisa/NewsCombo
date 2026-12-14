@@ -29,3 +29,11 @@ Aplikacija omogućava korisnicima personalizirano praćenje vijesti putem RSS fe
   - Napredna pretraga i filtriranje ( članaka i news izvora )
   - Export/Import pretplata 
   
+
+## Prijava u dva koraka
+
+U okruženju backenda postavi stabilan `JWT_SECRET` i zaseban `TOTP_KEY` od 64 heksadecimalna znaka. Lokalno ih možeš spremiti u `backend/.env`. Za svako okruženje generiraj vlastiti ključ naredbom `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+
+Sve instance istog backenda trebaju isti ključ. Spremi sigurnosnu kopiju izvan repozitorija. Bez izvornog ključa backend ne može dešifrirati postojeće TOTP tajne. Nakon postavljanja ponovno pokreni backend.
+
+U profilu skeniraj QR kod ili kopiraj ručni ključ. Potvrdi šesteroznamenkastim kodom i spremi jednokratne kodove za oporavak. Uključivanje i isključivanje zaštite odjavljuje ostale sesije.

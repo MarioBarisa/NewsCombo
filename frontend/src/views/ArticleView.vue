@@ -21,7 +21,7 @@
             <div class="card-body">
               <div class="flex justify-between items-start">
                 <h2 class="card-title text-xl mb-2">{{ item.title }}</h2>
-                <button @click="removeBookmark(item.originalUrl)" class="btn btn-ghost btn-sm btn-circle text-error">
+                <button @click="removeBookmark(item)" class="btn btn-ghost btn-sm btn-circle text-error">
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
@@ -49,7 +49,11 @@
   import { API_URL } from '../config.js';
   import { sanitizeContent } from '../Services/articleHtml.js';
   import { ref, onMounted } from 'vue';
-  
+  import { useBookmarkStore } from '../stores/bookmarkStore.js';
+
+  import { useReaderStore } from '../stores/readerStore.js';
+  const reader = useReaderStore();
+  const bookmarkStore = useBookmarkStore();
   const bookmarks = ref([]);
   const loading = ref(true);
   
@@ -69,26 +73,18 @@
     }
   };
   
-  const removeBookmark = async (url) => {
-    if (!confirm("Obrisati ovaj članak?")) return;
-    const token = localStorage.getItem('token');
-    
-    try {
-      const response = await fetch(`${API_URL}/bookmarks`, {
-        method: 'DELETE',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ originalUrl: url })
-      });
-      if (!response.ok) throw new Error('Brisanje nije uspjelo');
-      bookmarks.value = bookmarks.value.filter(b => b.originalUrl !== url);
-    } catch (e) {
-      console.error("Greška brisanja:", e);
-    }
-  };
-  
+  async function removeBookmark(item) {
+    const article = { ...item, link: item.originalUrl, pubDate: item.publishedAt };
+    const result = await bookmarkStore.toggle(article, null, true);
+    if (!result) return reader.notify('Brisanje nije uspjelo.');
+    bookmarks.value = bookmarks.value.filter(b => b.originalUrl !== item.originalUrl);
+    if (!result.removed) return;
+    reader.notify('Članak uklonjen.', async () => {
+      if (!await bookmarkStore.restore(result.removed)) return false;
+      await fetchBookmarks();
+    });
+  }
+
   onMounted(fetchBookmarks);
   </script>
   

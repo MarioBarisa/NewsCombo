@@ -118,7 +118,7 @@
         </button>
       </div>
 
-          <!-- DANGER ZONE -->
+      <TwoFactor />
     <div class="card bg-base-100 shadow-xl border-2 border-error/20 mt-8">
       <div class="card-body">
         <h2 class="card-title text-error flex gap-2">
@@ -177,6 +177,7 @@
 
 
 <script setup>
+import TwoFactor from '../components/TwoFactor.vue';
 import { ref, onMounted } from 'vue';
 import { useAuthStore } from '../stores/authStore';
 import { useRouter } from 'vue-router';

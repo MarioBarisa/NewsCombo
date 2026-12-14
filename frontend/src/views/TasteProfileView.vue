@@ -4,6 +4,33 @@ import { useRouter } from 'vue-router';
 import { useTasteStore } from '../stores/tasteStore';
 import { useFeedsStore } from '../stores/feedStore';
 
+import { useReaderStore } from '../stores/readerStore';
+import { tokenizeTitle } from '../Services/recommender';
+const reader = useReaderStore();
+const topic = ref('');
+const preference = ref(1);
+const topicError = ref('');
+function setTopic() {
+  const words = tokenizeTitle(topic.value);
+  if (!words.length || words.includes('constructor')) {
+    topicError.value = 'Upiši prepoznatljivu ključnu riječ s barem tri slova.';
+    return;
+  }
+  for (const word of words) reader.interests[word] = preference.value;
+  topic.value = '';
+  topicError.value = '';
+  reader.save();
+}
+function removeTopic(word) {
+  const previous = reader.interests[word];
+  delete reader.interests[word];
+  reader.save();
+  reader.notify('Ponovno automatski odabir.', () => {
+    reader.interests[word] = previous;
+    reader.save();
+  });
+}
+
 const taste = useTasteStore();
 const feedsStore = useFeedsStore();
 const router = useRouter();
@@ -92,6 +119,24 @@ function goToCombo() {
       </div>
     </div>
 
+    <details class="bg-base-200 rounded-box mb-5 p-4">
+      <summary class="font-semibold cursor-pointer">Uredi moje interese · {{ Object.keys(reader.interests).length }}</summary>
+      <p class="text-sm opacity-75 my-3">Odredi koje riječi u naslovu podižu ili spuštaju članke u personaliziranom poretku na ovom uređaju.</p>
+      <form class="flex flex-wrap gap-2" @submit.prevent="setTopic">
+        <input v-model="topic" class="input input-sm flex-1 min-w-32" aria-label="Ključna riječ" placeholder="npr. Linux" maxlength="64" required>
+        <select class="select select-sm w-fit" aria-label="Prioritet" v-model="preference">
+          <option :value="1">Više</option><option :value="-1">Manje</option>
+        </select>
+        <button class="btn btn-primary btn-sm">Dodaj</button>
+      </form>
+      <p v-if="topicError" class="text-error text-sm mt-2" role="alert">{{ topicError }}</p>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button v-for="(value, word) in reader.interests" :key="word" @click="removeTopic(word)"
+          class="btn btn-soft btn-sm" :class="value > 0 ? 'btn-success' : 'btn-error'" :aria-label="'Ukloni ' + word">
+          {{ value > 0 ? '↑' : '↓' }} {{ word }} ×
+        </button>
+      </div>
+    </details>
     <!-- Prazno stanje -->
     <div v-if="!hasData && taste.hydrated" class="card bg-base-100 shadow-lg mb-6">
       <div class="card-body items-center text-center py-12">

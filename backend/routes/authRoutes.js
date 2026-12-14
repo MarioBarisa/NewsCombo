@@ -1,8 +1,8 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+import { ObjectId } from 'mongodb';
+import { authMiddleware, publicUser, sessionToken } from '../middleware/auth.js';
+import { recoveryCodes, setupFactor, verifyFactor } from '../services/twoFactor.js';
 
 export default function createAuthRoutes(db) {
   const router = express.Router();
@@ -14,6 +14,9 @@ export default function createAuthRoutes(db) {
       const { email, password, name, acceptedTerms, acceptedPrivacy } = req.body;
       if (acceptedTerms !== true || acceptedPrivacy !== true) {
         return res.status(400).json({ error: 'Prihvati Uvjete korištenja i Pravila privatnosti.' });
+      }
+      if (typeof email !== 'string' || typeof password !== 'string' || typeof name !== 'string') {
+        return res.status(400).json({ error: 'Neispravni podaci' });
       }
       const existing = await users.findOne({ email });
       if (existing) return res.status(400).json({ error: 'Email već postoji' });
@@ -27,8 +30,7 @@ export default function createAuthRoutes(db) {
       };
       await users.insertOne(user);
 
-      const token = jwt.sign({ userId: user._id, email }, JWT_SECRET, { expiresIn: '30d' });
-      res.json({ token, user: { email, name } });
+      res.json({ token: sessionToken(user), user: publicUser(user) });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -37,49 +39,82 @@ export default function createAuthRoutes(db) {
   // Login
   router.post('/auth/login', async (req, res) => {
     try {
-      const { email, password } = req.body;
+      const { email, password, code } = req.body;
+      if (typeof email !== 'string' || typeof password !== 'string') return res.status(400).json({ error: 'Neispravni podaci' });
       const user = await users.findOne({ email });
       if (!user) return res.status(401).json({ error: 'Pogrešni podaci' });
 
       const valid = await bcrypt.compare(password, user.password);
       if (!valid) return res.status(401).json({ error: 'Pogrešni podaci' });
 
-      const token = jwt.sign({ userId: user._id, email }, JWT_SECRET, { expiresIn: '30d' });
-      res.json({ token, user: { email, name: user.name } });
-    } catch (error) {
-      res.status(500).json({ error: error.message });
+      if (user.factor) {
+        if (!code) return res.json({ requiresTwoFactor: true });
+        const check = await verifyFactor(users, user, code);
+        if (!check || !(await users.updateOne(check.filter, check.update)).matchedCount) {
+          return res.status(401).json({ error: 'Kod je nevažeći ili iskorišten. Nakon pet pokušaja pričekaj pet minuta.' });
+        }
+      }
+      res.json({ token: sessionToken(user), user: publicUser(user) });
+    } catch {
+      res.status(500).json({ error: 'Prijava trenutačno nije dostupna.' });
     }
   });
 
-  // trenutni user
+  router.use('/auth', authMiddleware(db));
+
   router.get('/auth/me', async (req, res) => {
+    const user = await users.findOne({ _id: new ObjectId(req.user.userId) });
+    if (!user || (user.sessionVersion || 0) !== (req.user.version || 0)) return res.sendStatus(401);
+    res.json({ user: publicUser(user), token: sessionToken(user) });
+  });
+
+  router.post('/auth/2fa/:action', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { action } = req.params;
+    const { password, code } = req.body;
+    const user = await users.findOne({ _id: new ObjectId(req.user.userId) });
+    if (!user || (user.sessionVersion || 0) !== (req.user.version || 0)) return res.sendStatus(401);
+    if (typeof password !== 'string' || !await bcrypt.compare(password, user.password)) {
+      return res.status(401).json({ error: 'Netočna lozinka.' });
+    }
     try {
-      const token = req.headers.authorization?.replace('Bearer ', '');
-      if (!token) return res.status(401).json({ error: 'Nije autoriziran' });
-
-      const decoded = jwt.verify(token, JWT_SECRET);
-      const user = await users.findOne({ email: decoded.email }, { projection: { password: 0 } });
-      if (!user) return res.status(404).json({ error: 'Korisnik nije pronađen' });
-
-      const refreshedToken = jwt.sign({ userId: decoded.userId, email: decoded.email }, JWT_SECRET, { expiresIn: '30d' });
-      res.json({ user, token: refreshedToken });
-    } catch (error) {
-      res.status(401).json({ error: 'Nevažeći token' });
+      if (action === 'setup' && !user.factor) {
+        const { uri, secret, pending } = setupFactor(user);
+        const saved = await users.updateOne({ _id: user._id, factor: { $exists: false } }, { $set: { pendingFactor: pending } });
+        if (!saved.matchedCount) return res.sendStatus(409);
+        return res.json({ uri, secret });
+      }
+      const enable = action === 'enable';
+      if ((!enable && action !== 'disable') || enable === Boolean(user.factor)) return res.sendStatus(409);
+      const check = await verifyFactor(users, user, code, enable);
+      if (!check) return res.status(400).json({ error: 'Provjeri kod i vrijeme na uređaju. Nakon pet pokušaja pričekaj pet minuta.' });
+      const update = { $inc: { sessionVersion: 1 }, $unset: { pendingFactor: '', otpWindow: '', otpAttempts: '' } };
+      let codes;
+      if (enable) {
+        const recovery = recoveryCodes();
+        codes = recovery.codes;
+        update.$set = { factor: { box: user.pendingFactor.box, step: check.step, recovery: recovery.hashes } };
+      } else {
+        update.$unset.factor = '';
+      }
+      const updated = await users.findOneAndUpdate({ ...check.filter, password: user.password }, update, { returnDocument: 'after' });
+      if (!updated) return res.status(409).json({ error: 'Upotrijebi novi kod.' });
+      res.json({ token: sessionToken(updated), user: publicUser(updated), codes });
+    } catch {
+      res.status(503).json({ error: 'Provjera u dva koraka trenutačno nije dostupna.' });
     }
   });
 
   // ažuriranje profila (ime, email, lozinka)
   router.put('/auth/profile', async (req, res) => {
     try {
-      const token = req.headers.authorization?.replace('Bearer ', '');
-      if (!token) return res.status(401).json({ error: 'Nije autoriziran' });
-
-      const decoded = jwt.verify(token, JWT_SECRET);
+      const decoded = req.user;
       const { name, email, currentPassword, newPassword } = req.body;
       
-      const user = await users.findOne({ email: decoded.email });
+      const user = await users.findOne({ _id: new ObjectId(decoded.userId), email: decoded.email });
       if (!user) return res.status(404).json({ error: 'Korisnik nije pronađen' });
 
+      if (email && typeof email !== 'string') return res.sendStatus(400);
       const updates = {};
 
       if (name && name !== user.name) {
@@ -107,19 +142,14 @@ export default function createAuthRoutes(db) {
         return res.status(400).json({ error: 'Nema promjena za spremiti' });
       }
 
-      await users.updateOne({ email: decoded.email }, { $set: updates });
-
-      // Ako se email change-ao, vrati novi token
-      const newEmail = updates.email || decoded.email;
-      const newToken = updates.email 
-        ? jwt.sign({ userId: user._id, email: newEmail }, JWT_SECRET, { expiresIn: '30d' })
-        : null;
-
-      const updatedUser = await users.findOne({ email: newEmail }, { projection: { password: 0 } });
-      
-      res.json({ 
-        user: updatedUser, 
-        token: newToken,
+      const updatedUser = await users.findOneAndUpdate(
+        { _id: user._id, email: decoded.email, sessionVersion: user.sessionVersion ?? null },
+        { $set: updates }, { returnDocument: 'after' }
+      );
+      if (!updatedUser) return res.sendStatus(409);
+      res.json({
+        user: publicUser(updatedUser),
+        token: updates.email ? sessionToken(updatedUser) : null,
         message: 'Profil uspješno ažuriran' 
       });
     } catch (error) {
@@ -129,10 +159,7 @@ export default function createAuthRoutes(db) {
 
   router.post('/auth/profile-picture', async (req, res) => {
     try {
-      const token = req.headers.authorization?.replace('Bearer ', '');
-      if (!token) return res.status(401).json({ error: 'Nije autoriziran' });
-
-      const decoded = jwt.verify(token, JWT_SECRET);
+      const decoded = req.user;
       const { image } = req.body;
       
       if (!image) return res.status(400).json({ error: 'Slika nije poslana' });
@@ -159,7 +186,7 @@ export default function createAuthRoutes(db) {
       const imageUrl = imgbbData.data.url;
 
       await users.updateOne(
-        { email: decoded.email },
+        { _id: new ObjectId(decoded.userId) },
         { $set: { profilePicture: imageUrl } }
       );
 
@@ -173,10 +200,7 @@ export default function createAuthRoutes(db) {
     // DELETE /auth/delete-account - trajno brisanje računa
     router.delete('/auth/delete-account', async (req, res) => {
       try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        if (!token) return res.status(401).json({ error: 'Nije autoriziran' });
-  
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = req.user;
         const userId = decoded.userId; // ID iz tokena
         const userEmail = decoded.email;
   
@@ -191,7 +215,7 @@ export default function createAuthRoutes(db) {
         await db.collection('id_counters').deleteMany({ _id: { $in: [`rss_feedovi:${userId}`, `grupe:${userId}`] } });
 
         // brisanje samog korisnika
-        const result = await users.deleteOne({ email: userEmail });
+        const result = await users.deleteOne({ _id: new ObjectId(userId), email: userEmail });
   
         if (result.deletedCount === 0) {
           return res.status(404).json({ error: 'Korisnik nije pronađen' });

@@ -18,8 +18,11 @@ globalThis.__service=service; globalThis.__feeds=feeds; globalThis.__theme=theme
 globalThis.window = { matchMedia() { return { matches: false }; } };
 globalThis.IntersectionObserver=class {observe(){}disconnect(){}};
 const dummy = asModule('export default { render(){return null;} };');
+const reader = reactive({ positions: {}, save() {}, quickFeed: null, unreadOnly: false });
+globalThis.__reader = reader;
 const replacements={
- '../Services/NewsGlobal':asModule("export function useNewsGlobal(){return globalThis.__service;}export function cacheKeyFor(id,feeds){return id+JSON.stringify(feeds);}export function cancelCategoryRequest(){}"),
+ '../stores/readerStore': asModule('export function useReaderStore(){return globalThis.__reader;}'),
+ '../Services/NewsGlobal':asModule("export function countNewArticles(){} export function useNewsGlobal(){return globalThis.__service;}export function cacheKeyFor(id,feeds){return id+JSON.stringify(feeds);}export function cancelCategoryRequest(){}"),
  '../stores/feedStore':asModule("export function useFeedsStore(){return globalThis.__feeds;}"),
  '../stores/theme':asModule("export function useThemeStore(){return globalThis.__theme;}"),
  '../stores/tasteStore':asModule("export function useTasteStore(){return globalThis.__taste;}"),
@@ -28,6 +31,7 @@ const replacements={
 };
 
 const switcher = await compileComponent('src/components/FeedSwitcher.vue', {
+  '../Services/favicon.js': new URL('../src/Services/favicon.js', import.meta.url).href,
   '../stores/feedStore': replacements['../stores/feedStore']
 });
 replacements['./FeedSwitcher.vue'] = switcher.url;
@@ -91,6 +95,22 @@ assert.equal(sourceButton('Science').props['aria-pressed'], false);
 assert.equal(sourceSelect.props.value, '');
 console.log('PASS: mobilni select i desktop gumbi koriste isti odabrani izvor.');
 console.log('PASS: promjena metapodataka čuva sortiranje i odabrani izvor; uklonjeni izvor čisti filter.');
+
+feeds.selectedFeeds.push({ id: 2, name: 'Tech', url: 'https://tech.example/rss' });
+const many = [];
+for (let index = 0; index < 300; index++) {
+  many.push({ ...groupA[0], guid: 'recent-' + index });
+}
+service.cachedNews.value = [...many, groupA[1]];
+await nextTick();
+assert.equal(rows()[0], groupA[1].title);
+await click(button(root, 'Najnovije'));
+assert.equal(rows()[0], groupA[0].title);
+await click(sourceButton('Tech'));
+assert.deepEqual(rows(), [groupA[1].title]);
+await click(button(root, 'Za tebe'));
+assert.deepEqual(rows(), [groupA[1].title]);
+console.log('PASS: odabrani izvor i najstarije vijesti izvan prvih 300.');
 
 for (let index = 0; index < 5; index++) {
   feeds.selectedCategoryId = `group-${index}`;

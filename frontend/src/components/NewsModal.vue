@@ -1,17 +1,25 @@
 <template>
   <Teleport to="body">
-    <Transition name="modal">
+    <Transition enter-active-class="transition-opacity duration-150 ease-[ease]"
+                leave-active-class="transition-opacity duration-100 ease-[ease]"
+                enter-from-class="opacity-0" leave-to-class="opacity-0">
       <div v-if="isOpen" class="modal modal-open modal-bottom sm:modal-middle" @click.self="closeModal">
-        <div class="modal-box max-w-4xl w-[96%] md:w-[90%] lg:w-[85%] max-h-[92dvh] sm:max-h-[88vh] md:max-h-[90vh] p-0 relative flex flex-col overflow-hidden rounded-2xl md:rounded-3xl mx-auto shadow-2xl mb-4 sm:mb-0">
+        <div :class="{ 'focus-reader': focusMode }" class="modal-box max-w-4xl w-[96%] md:w-[90%] lg:w-[85%] max-h-[92dvh] sm:max-h-[88vh] md:max-h-[90vh] p-0 relative flex flex-col overflow-hidden rounded-2xl md:rounded-3xl mx-auto shadow-2xl mb-4 sm:mb-0">
           <button @click="closeModal" class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3 z-50 bg-base-200/50 hover:bg-base-300 backdrop-blur-sm" aria-label="Zatvori">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
 
+          <div class="flex gap-2 items-center py-3 px-4 pr-14 bg-base-100">
+            <button class="btn btn-sm" :class="{ 'btn-primary': focusMode }" :aria-pressed="focusMode" title="Fokus (F)" aria-keyshortcuts="F" @click="focusMode = !focusMode">Fokus</button>
+            <button class="btn btn-ghost btn-sm" aria-label="Manji tekst" :disabled="reader.size <= 14" title="Manji tekst (−)" aria-keyshortcuts="-" @click="resizeText(-2)">A−</button>
+            <button class="btn btn-ghost btn-sm" aria-label="Veći tekst" :disabled="reader.size >= 28" title="Veći tekst (+)" aria-keyshortcuts="Plus =" @click="resizeText(2)">A+</button>
+            <button class="btn btn-sm font-serif" aria-label="Serifni font" :aria-pressed="reader.serif" :class="{ 'btn-primary': reader.serif }" title="Promijeni font (T)" aria-keyshortcuts="T" @click="toggleFont">Aa</button>
+          </div>
           <div class="flex-1 min-h-0 overflow-y-auto bg-base-100">
             <article class="max-w-4xl mx-auto px-5 sm:px-8 md:px-12 py-8 md:py-10">
-              <figure v-if="articleImage && !imageError" class="mb-6 mx-0">
+              <figure v-if="!focusMode && articleImage && !imageError" class="mb-6 mx-0">
                 <img :src="articleImage" :alt="newsItem?.title"
                   class="w-full rounded-xl shadow-sm object-contain max-h-[350px] bg-base-200/50"
                   @error="handleImageError" loading="eager" />
@@ -21,7 +29,7 @@
                 <h1 class="text-3xl sm:text-4xl font-bold mb-4 leading-snug text-base-content tracking-tight">
                   {{ newsItem?.title }}
                 </h1>
-                <div class="flex flex-wrap justify-between items-center gap-4 bg-base-200/50 rounded-r border-l-4 border-primary pl-4 pr-3 py-3 w-full">
+                <div v-if="!focusMode" class="flex flex-wrap justify-between items-center gap-4 bg-base-200/50 rounded-r border-l-4 border-primary pl-4 pr-3 py-3 w-full">
                   <div class="flex flex-wrap gap-4 text-sm opacity-80 items-center">
                     <div v-if="articleAuthor" class="flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
@@ -50,17 +58,7 @@
                     <span class="badge badge-sm font-medium border-none hidden sm:inline-flex" :class="enhancedContent ? 'bg-success/20 text-success' : 'bg-info/20 text-info'">
                       {{ enhancedContent ? 'Cijeli članak' : 'Samo RSS' }}
                     </span>
-                    <span v-if="comboScore" class="badge badge-sm border-none gap-1 tooltip tooltip-primary cursor-pointer"
-                      :class="comboScore.pct >= 65 ? 'badge-success' : comboScore.pct >= 40 ? 'badge-warning' : 'badge-ghost'"
-                      :data-tip="`Tvoja ocjena — ${scoreTip}`"
-                      title="Koliko će te ova vijest vjerojatno zanimati">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-3 w-3">
-                        <circle cx="12" cy="12" r="9" />
-                        <circle cx="12" cy="12" r="4.5" />
-                        <circle cx="12" cy="12" r="0.5" fill="currentColor" />
-                      </svg>
-                      {{ comboScore.pct }}%
-                    </span>
+                    <MatchScore v-if="comboScore" :score="comboScore" />
                   </div>
                 </div>
               </header>
@@ -74,7 +72,7 @@
                 </div>
 
                 <!--glavni dio članka -->
-                <div class="article-content text-base-content leading-relaxed space-y-5 text-lg" v-html="articleContent">
+                <div :style="{ fontSize: reader.size + 'px', fontFamily: reader.serif ? 'Georgia, serif' : 'inherit' }" class="article-content text-base-content leading-relaxed space-y-5 text-lg [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-4 [&_blockquote]:border-primary" v-html="articleContent">
                 </div>
 
                 <!-- članak loading indikator -->
@@ -84,7 +82,7 @@
                 </div>
 
                 <!-- uspjeh indicator -->
-                <div v-if="enhancedContent && !isEnhancing"
+                <div v-if="!focusMode && enhancedContent && !isEnhancing"
                   class="mt-6 p-4 bg-success/10 rounded-lg flex items-center gap-3">
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-success" viewBox="0 0 20 20"
                     fill="currentColor">
@@ -130,9 +128,10 @@
               <div class="h-4"></div>
             </article>
           </div>
-          <div class="shrink-0 bg-base-100/95 backdrop-blur-lg border-t border-base-300 px-6 py-3 flex justify-between items-center shadow-lg z-10">
+          <div v-if="!focusMode" class="shrink-0 bg-base-100/95 backdrop-blur-lg border-t border-base-300 px-6 py-3 flex justify-between items-center shadow-lg z-10">
             <div class="flex gap-2">
-              <button @click="toggleLike" class="btn btn-sm btn-circle tooltip tooltip-top"
+              <button @click="toggleLike" :disabled="!canReact"
+                :aria-pressed="isLiked" aria-label="Sviđa mi se" class="btn btn-sm btn-circle tooltip tooltip-top"
                 :class="isLiked ? 'btn-error' : 'btn-ghost'"
                 :data-tip="isLiked ? 'Makni srce' : 'Sviđa mi se'">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" :fill="isLiked ? 'currentColor' : 'none'"
@@ -141,7 +140,8 @@
                     d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
                 </svg>
               </button>
-              <button @click="toggleDislike" class="btn btn-sm btn-circle tooltip tooltip-top"
+              <button @click="toggleDislike" :disabled="!canReact"
+                :aria-pressed="isDisliked" aria-label="Ne sviđa mi se" class="btn btn-sm btn-circle tooltip tooltip-top"
                 :class="isDisliked ? 'btn-neutral' : 'btn-ghost'"
                 :data-tip="isDisliked ? 'Poništi' : 'Ne sviđa mi se'">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24"
@@ -149,7 +149,8 @@
                   <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </button>
-              <button @click="toggleBookmark" class="btn btn-sm btn-circle tooltip tooltip-top ml-2"
+              <button @click="toggleBookmark" :disabled="!canReact || bookmarks.loading || bookmarks.pending.has(newsItem?.link)"
+                :aria-pressed="isBookmarked" aria-label="Spremi članak" class="btn btn-sm btn-circle tooltip tooltip-top ml-2"
                 :class="isBookmarked ? 'btn-primary' : 'btn-ghost'" data-tip="Spremi za kasnije">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" :fill="isBookmarked ? 'currentColor' : 'none'"
                   viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -177,9 +178,15 @@
 
 
 <script setup>
+import MatchScore from './MatchScore.vue';
+import { useReaderStore } from '../stores/readerStore';
+import { useArticleActions } from '../Services/articleActions';
+const reader = useReaderStore();
+const actions = useArticleActions();
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { API_URL } from '../config.js';
 import { sanitizeContent, escapeHtml, safeArticleUrl } from '../Services/articleHtml.js';
+import { useBookmarkStore } from '../stores/bookmarkStore.js';
 import { useTasteStore } from '../stores/tasteStore.js';
 
 const props = defineProps({
@@ -195,10 +202,13 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 const taste = useTasteStore()
+const focusMode = ref(false)
 const imageError = ref(false)
 const isEnhancing = ref(false)
 const enhancedContent = ref('')
-const isBookmarked = ref(false)
+const bookmarks = useBookmarkStore()
+const canReact = computed(() => Boolean(props.newsItem?.link && props.newsItem.link !== '#'))
+const isBookmarked = computed(() => bookmarks.links.has(props.newsItem?.link))
 let contentController = null
 let contentGeneration = 0
 
@@ -206,19 +216,7 @@ const isLiked = computed(() => (props.newsItem?.link ? taste.isLiked(props.newsI
 const isDisliked = computed(() => (props.newsItem?.link ? taste.isDisliked(props.newsItem.link) : false))
 
 // personalna ocjena (dodjeljuje je rankFeed u NewsCombo feedu)
-const comboScore = computed(() => (taste.hasEnoughData ? props.newsItem?._combo : null))
-
-const signedPct = (v) => {
-  const pct = Math.round((v || 0) * 100)
-  return pct > 0 ? `+${pct}%` : `${pct}%`
-}
-
-const scoreTip = computed(() => {
-  const c = comboScore.value
-  if (!c) return ''
-  return `Izvor ${signedPct(c.src)} • Teme ${signedPct(c.topic)} • Kategorija ${signedPct(c.cat)}`
-})
-
+const comboScore = computed(() => (taste.hasEnoughData && props.newsItem?._combo ? taste.scoreFor(props.newsItem) : null))
 
 const BACKEND_PROXY = `${API_URL}/proxy-article?url=`;
 
@@ -414,58 +412,39 @@ const fetchWithProxy = async (url, signal) => {
 };
 
 const toggleLike = () => {
-  taste.toggleHeart(props.newsItem)
+  actions.react(props.newsItem, true)
 }
 
 const toggleDislike = () => {
-  taste.toggleDislike(props.newsItem)
+  actions.react(props.newsItem, false)
 }
 
 // toggle bookmarka
-const toggleBookmark = async () => {
-  const url = `${API_URL}/bookmarks`;
-  const method = isBookmarked.value ? 'DELETE' : 'POST';
-  const article = props.newsItem;
-  const token = localStorage.getItem('token'); 
+const toggleBookmark = () => actions.bookmark(props.newsItem, enhancedContent.value)
 
-  try {
-    const bodyContent = enhancedContent.value || props.newsItem.content || props.newsItem.description || '';
-
-    const response = await fetch(url, {
-      method: method,
-      headers: { 
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}` 
-      },
-      body: JSON.stringify({
-        title: props.newsItem.title,
-        originalUrl: props.newsItem.link,
-        source: articleSource.value,
-        body: bodyContent,
-        publishedAt: props.newsItem.pubDate
-      })
-    });
-
-    if (response.ok && props.newsItem === article) {
-      const nowBookmarked = !isBookmarked.value;
-      isBookmarked.value = nowBookmarked;
-      if (nowBookmarked && props.newsItem) {
-        taste.recordBookmark(props.newsItem); // blagi pozitivni signal
-      } else {
-        const errorData = await response.json();
-      }
-    }
-  } catch (e) {
-    console.error("Greška s bookmarkom:", e);
-    
-  }
+function resizeText(change) {
+  reader.size = Math.min(28, Math.max(14, reader.size + change))
+  reader.save()
 }
 
+function toggleFont() {
+  reader.serif = !reader.serif
+  reader.save()
+}
 
-const handleEscapeKey = (event) => {
-  if (event.key === 'Escape' && props.isOpen) {
-    closeModal()
-  }
+function handleReaderKey(event) {
+  if (!props.isOpen || event.defaultPrevented || event.isComposing) return
+  if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return
+
+  const key = event.key.toLowerCase()
+  if (key === 'escape') closeModal()
+  else if (key === 'f' && !event.repeat) focusMode.value = !focusMode.value
+  else if (key === 't' && !event.repeat) toggleFont()
+  else if (key === '-') resizeText(-2)
+  else if (key === '+' || key === '=') resizeText(2)
+  else return
+  event.preventDefault()
 }
 
 watch([() => props.isOpen, () => props.newsItem], ([open, article], previous, onCleanup) => {
@@ -474,10 +453,11 @@ watch([() => props.isOpen, () => props.newsItem], ([open, article], previous, on
   contentController?.abort()
   enhancedContent.value = ''
   isEnhancing.value = false
-  isBookmarked.value = false
   imageError.value = false
   document.body.style.overflow = open ? 'hidden' : ''
+  focusMode.value = false
   if (!open || !article) return
+  reader.markRead(article)
   if (article.link) taste.recordOpen(article)
   if (article.hasFullContent) return
   contentController = new AbortController()
@@ -487,13 +467,15 @@ watch([() => props.isOpen, () => props.newsItem], ([open, article], previous, on
 })
 
 onMounted(() => {
-  window.addEventListener('keydown', handleEscapeKey)
+  void bookmarks.init()
+  void taste.init()
+  window.addEventListener('keydown', handleReaderKey)
 })
 
 onUnmounted(() => {
   contentGeneration++
   contentController?.abort()
-  window.removeEventListener('keydown', handleEscapeKey)
+  window.removeEventListener('keydown', handleReaderKey)
   document.body.style.overflow = ''
 })
 </script>
@@ -517,26 +499,6 @@ onUnmounted(() => {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
-}
-
-.modal-enter-active {
-  transition: opacity 0.15s ease;
-}
-
-.modal-leave-active {
-  transition: opacity 0.1s ease;
-}
-
-.modal-enter-from,
-.modal-leave-to {
-  opacity: 0;
-}
-
-.line-clamp-1 {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .prose p {
@@ -570,13 +532,7 @@ onUnmounted(() => {
   margin: 1.5rem 0;
 }
 
-.article-content :deep(a) {
-  color: oklch(var(--p));
-  text-decoration: underline;
-}
-
 .article-content :deep(blockquote) {
-  border-left: 4px solid oklch(var(--p));
   padding-left: 1rem;
   margin: 1.5rem 0;
   font-style: italic;
@@ -599,11 +555,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 375px) {
-  .text-4xl {
-    font-size: 1.25rem;
-    /* manji naslov na telefonima */
-  }
-
   .prose-lg {
     font-size: 0.875rem;
     /* manji tekst članka */
@@ -614,4 +565,12 @@ onUnmounted(() => {
     /* manji razmak između meta info */
   }
 }
+.focus-reader {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+.focus-reader article { max-width: 46rem; margin-inline: auto; }
 </style>

@@ -3,6 +3,11 @@ import { compileComponent, node, renderer, all, text, find, button, click, times
 const { nextTick } = await import(vueUrl);
 import { readFile } from 'node:fs/promises';
 const showcase = await compileComponent('src/components/LandingShowcase.vue');
+function featureButton(label) {
+  const group = find(showcaseRoot, element => element.props['aria-label'] === 'Isprobaj značajke');
+  return find(group, element => element.type === 'button' && text(element).includes(label));
+}
+
 const showcaseRoot = node('root');
 const showcaseApp = renderer.createApp(showcase.component);
 showcaseApp.mount(showcaseRoot);
@@ -11,12 +16,12 @@ await click(find(showcaseRoot, element => element.props['aria-label'] === 'Sviđ
 assert.ok(text(showcaseRoot).includes('Reakcije: 1'));
 assert.ok(!text(showcaseRoot).includes('Reakcije: 2'));
 await click(button(showcaseRoot, 'Vrati primjer na početak'));
-await click(button(showcaseRoot, 'Kronologija'));
+await click(featureButton('Kronologija'));
 const chronological = ['10:42', '10:35', '10:28', '10:16'];
 assert.deepEqual(times(showcaseRoot), chronological);
 await click(button(showcaseRoot, 'Najstarije'));
 assert.deepEqual(times(showcaseRoot), [...chronological].reverse());
-await click(button(showcaseRoot, 'NewsCombo'));
+await click(featureButton('NewsCombo'));
 assert.deepEqual(times(showcaseRoot), chronological);
 await click(find(showcaseRoot, element => element.props['aria-label'] === 'Sviđa mi se: Otvoreni kod: alati za razvoj weba'));
 assert.notDeepEqual(times(showcaseRoot), chronological);
@@ -28,17 +33,17 @@ await click(find(showcaseRoot, element => element.props['aria-label'] === 'Sprem
 assert.equal(times(showcaseRoot).length, 0);
 assert.ok(button(showcaseRoot, 'Odaberi članak i spremi ga'));
 await click(button(showcaseRoot, 'Vrati primjer na početak'));
-await click(button(showcaseRoot, 'NewsCombo'));
+await click(featureButton('NewsCombo'));
 assert.deepEqual(times(showcaseRoot), chronological);
-await click(button(showcaseRoot, 'AI sažetak'));
+await click(featureButton('AI sažetak'));
 await click(button(showcaseRoot, 'Otvoreni kod: alati za razvoj weba ↗'));
 assert.equal(find(showcaseRoot, element => element.type === 'dialog').open, true);
 await click(button(showcaseRoot, 'Vrati primjer na početak'));
-await click(button(showcaseRoot, 'Kronologija'));
+await click(featureButton('Kronologija'));
 const dislikeLabel = 'Ne sviđa mi se: Otvoreni kod: alati za razvoj weba';
 const likeLabel = 'Sviđa mi se: Otvoreni kod: alati za razvoj weba';
 await click(find(showcaseRoot, element => element.props['aria-label'] === dislikeLabel));
-assert.equal(button(showcaseRoot, 'NewsCombo').props['aria-pressed'], true);
+assert.equal(featureButton('NewsCombo').props['aria-pressed'], true);
 assert.equal(find(showcaseRoot, element => element.props['aria-label'] === dislikeLabel).props['aria-pressed'], true);
 assert.equal(find(showcaseRoot, element => element.props['aria-label'] === likeLabel).props['aria-pressed'], false);
 assert.ok(times(showcaseRoot).indexOf('10:35') >= 2);
@@ -58,15 +63,17 @@ await click(button(showcaseRoot, 'Vrati primjer na početak'));
 assert.deepEqual(times(showcaseRoot), chronological);
 assert.equal(find(showcaseRoot, element => element.props['aria-label'] === dislikeLabel).props['aria-pressed'], false);
 assert.equal(find(showcaseRoot, element => element.props['aria-label'] === likeLabel).props['aria-pressed'], false);
-await click(button(showcaseRoot, 'Kronologija'));
+await click(featureButton('Kronologija'));
 await click(find(showcaseRoot, element => element.props['aria-label'] === likeLabel));
-assert.equal(button(showcaseRoot, 'NewsCombo').props['aria-pressed'], true);
+assert.equal(featureButton('NewsCombo').props['aria-pressed'], true);
 assert.ok(times(showcaseRoot).indexOf('10:35') < 2);
 assert.equal(fetchCalls, 0);
 console.log('PASS: dislike spušta slične članke, poništavanje reakcije, međusobno isključivanje, reset i automatski NewsCombo prikaz.');
 showcaseApp.unmount();
 console.log('PASS: kronologija, rangiranje reakcijom, spremanje, prazna zbirka, reset, AI poveznica, bez API poziva.');
 
+const backdrop = await compileComponent('src/components/LandingBackdrop.vue');
+const art = await compileComponent('src/components/LandingArt.vue');
 const algorithm = await compileComponent('src/components/LandingAlgorithm.vue');
 const themeSource = await readFile(new URL('../src/stores/theme.js', import.meta.url), 'utf8');
 const themeArray = themeSource.split('const availableThemes = [')[1].split(']')[0];
@@ -82,7 +89,9 @@ globalThis.__landingRouter = { async push(path) { calls.push({ type: 'route', pa
 const landing = await compileComponent('src/views/LandingView.vue', {
   'vue-router': asModule('export function useRouter() { return globalThis.__landingRouter; }'),
   '../stores/authStore': asModule('export function useAuthStore() { return globalThis.__landingAuth; }'),
-  '../stores/theme': asModule(`export function useThemeStore() { return { currentTheme: 'dark', availableThemes: ${JSON.stringify(themeNames)} }; }`),
+  '../stores/theme': asModule(`export function useThemeStore() { return { currentTheme: 'dark', applyTheme(name) { globalThis.__preview = name; }, availableThemes: ${JSON.stringify(themeNames)} }; }`),
+  '../components/LandingBackdrop.vue': backdrop.url,
+  '../components/LandingArt.vue': art.url,
   '../components/LandingShowcase.vue': showcase.url,
   '../components/LandingAlgorithm.vue': algorithm.url
 });
@@ -90,15 +99,49 @@ const root = node('root');
 const app = renderer.createApp(landing.component);
 app.component('router-link', { props: ['to'], template: '<a><slot /></a>' });
 app.mount(root);
+await nextTick();
+function countBackdrops() {
+  return all(root, element => element.props.class?.split(' ').includes('backdrop')).length;
+}
+assert.equal(countBackdrops(), 1);
+const illustrations = all(root, element => element.props.class?.includes('section-art'));
+assert.equal(illustrations.length, 5);
+for (let i = 0; i < illustrations.length; i++) {
+  const side = i % 2 === 0 ? 'right-full' : 'left-full';
+  assert.ok(illustrations[i].props.class.includes(side));
+  assert.equal(text(illustrations[i]).trim(), '');
+}
 const algorithmSection = find(root, element => element.props.id === 'algoritam');
+const overviewSection = find(root, element => element.props.id === 'pregled');
+const background = find(root, element => element.props.class?.split(' ').includes('backdrop'));
+assert.ok(find(overviewSection, element => element.props.href === '#algoritam'));
+assert.ok(find(algorithmSection, element => element.props.href === '#pregled'));
 assert.ok(!text(algorithmSection).includes('Trenutni prvi članak'));
 await click(find(root, element => element.props['aria-label'] === 'Sviđa mi se: Otvoreni kod: alati za razvoj weba'));
 assert.ok(text(algorithmSection).includes('Trenutni prvi članak'));
+assert.equal(background.props['data-liked'], true);
+assert.equal(button(root, 'Grupa Tech').props['aria-pressed'], true);
+const ranking = find(algorithmSection, element => element.props['aria-label'] === 'Poredak članaka');
+const firstAfter = text(find(ranking, element => element.type === 'li'));
+assert.ok(firstAfter.includes('Otvoreni kod'));
+await click(button(algorithmSection, 'Prije'));
+assert.ok(text(find(ranking, element => element.type === 'li')).includes('Kako gradovi postaju zeleniji'));
+await click(button(algorithmSection, 'Poslije'));
+assert.equal(text(find(ranking, element => element.type === 'li')), firstAfter);
 await click(find(root, element => element.props['aria-label'] === 'Ne sviđa mi se: Otvoreni kod: alati za razvoj weba'));
-assert.ok(text(algorithmSection).includes('Dislike je negativan signal.'));
+assert.ok(text(algorithmSection).includes('Slični članci dobivaju manji prioritet.'));
 await click(button(root, 'Vrati primjer na početak'));
 assert.ok(!text(algorithmSection).includes('Trenutni prvi članak'));
-console.log('PASS: dijagram algoritma prati demo reakcije i reset.');
+for (const [title, group] of [['Nove priče iz svijeta kulture', 'Kultura'], ['Kako gradovi postaju zeleniji', 'Znanost']]) {
+  await click(button(root, 'Spremi članak: ' + title));
+  assert.equal(background.props['data-saved'], true);
+  assert.equal(button(root, 'Grupa ' + group).props['aria-pressed'], true);
+  assert.ok(text(algorithmSection).includes('Poredak je ostao isti.'));
+  await click(button(root, 'Vrati primjer na početak'));
+  assert.equal(background.props['data-saved'], false);
+  assert.equal(button(root, 'Grupa Politika').props['aria-pressed'], true);
+}
+console.log('PASS: usporedba poretka, reakcije, prijedlozi grupa i reset.');
 await click(button(root, 'Prijava'));
 const authDialog = find(root, element => element.type === 'dialog' && element.props['aria-labelledby'] === 'auth-title');
 assert.equal(authDialog.open, true);
@@ -144,7 +187,10 @@ for (const theme of previewThemeNames) {
   await click(find(root, element => element.props['aria-label'] === `Tema ${theme}`));
   const preview = find(root, element => element.props['data-theme'] && element.props.class?.includes('transition-colors'));
   assert.equal(preview.props['data-theme'], theme);
+  assert.equal(globalThis.__preview, theme);
 }
+await click(button(root, 'Vrati izvornu temu'));
+assert.equal(globalThis.__preview, 'dark');
 assert.equal(all(root, element => element.type === 'header').length, 0);
 const hero = find(root, element => element.type === 'section' && element.props['aria-labelledby'] === 'hero-title');
 assert.equal(all(hero, element => element.type === 'button').length, 2);
@@ -175,5 +221,8 @@ assert.ok(text(groupFeed).includes('BBC News'));
 console.log('PASS: grupe prikazuju samo svoje izvore, promjena grupe radi u oba smjera.');
 console.log('PASS: šest tema, pristup iz heroa i s dna stranice, bez headera i gradijenta.');
 assert.equal(fetchCalls, 0);
+await click(button(root, 'Tema retro'));
 app.unmount();
+assert.equal(countBackdrops(), 0);
+assert.equal(globalThis.__preview, 'dark');
 console.log('PASS: gumbi pristupa, fokus, prijava, registracija, greška, blokada duplog slanja, preusmjeravanje i teme.');

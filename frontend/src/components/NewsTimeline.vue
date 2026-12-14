@@ -1,13 +1,15 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick, TransitionGroup } from 'vue'
-import { useNewsGlobal, cacheKeyFor, cancelCategoryRequest } from '../Services/NewsGlobal'
+import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch, nextTick, TransitionGroup } from 'vue'
+import { useNewsGlobal, countNewArticles, cacheKeyFor, cancelCategoryRequest } from '../Services/NewsGlobal'
 import { useFeedsStore } from '../stores/feedStore'
 import { useThemeStore } from '../stores/theme'
 import { useTasteStore } from '../stores/tasteStore'
 import NewsCardCompact from './NewsCardCompact.vue'
 import NewsModal from './NewsModal.vue'
+import { useReaderStore } from '../stores/readerStore'
 import FeedSwitcher from './FeedSwitcher.vue'
 
+const reader = useReaderStore()
 const themeStore = useThemeStore()
 const newsService = useNewsGlobal()
 const feedsStore = useFeedsStore()
@@ -36,17 +38,20 @@ const isComboMode = computed(() => feedsStore.selectedCategoryId === 'combo')
 const isPersonalized = computed(() => isComboMode.value || sortOrder.value === 'personal')
 const expectedKey = computed(() => cacheKeyFor(feedsStore.selectedCategoryId, feedsStore.selectedFeeds))
 const filteredNews = computed(() => {
-  if (!activeFeedId.value) return allNews.value
+  if (activeFeedId.value == null) return allNews.value
   return allNews.value.filter(news => news.feedId === activeFeedId.value)
 })
 const sortedNews = computed(() => {
-  const sorted = [...filteredNews.value]
+  const sorted = []
+  for (const item of filteredNews.value) {
+    if (!reader.unreadOnly || !reader.isRead(item)) sorted.push(item)
+  }
   sorted.sort((a, b) => {
     const aTime = Date.parse(a.pubDate) || 0
     const bTime = Date.parse(b.pubDate) || 0
     return sortOrder.value !== 'asc' ? bTime - aTime : aTime - bTime
   })
-  return sorted
+  return sorted.slice(0, 300)
 })
 const rankedNews = computed(() => {
   if (!isPersonalized.value) return sortedNews.value
@@ -61,7 +66,63 @@ const loadMore = () => {
   visibleCount.value += itemsPerPage
 }
 
+const newCount = ref(0)
+let poll
+let probe
+let currentCategory
+let pendingScroll = null
+
+function remember() {
+  if (!currentCategory || !feedsStore.initialized) return
+  const group = reader.positions[currentCategory] || { sources: {} }
+  group.active = activeFeedId.value
+  const first = timelineElement.value?.getBoundingClientRect?.().top
+  const scroll = first < 80 ? window.scrollY : 0
+  group.sources[activeFeedId.value ?? 'all'] = { scroll, count: visibleCount.value, sort: sortOrder.value }
+  reader.positions[currentCategory] = group
+  reader.save()
+}
+
+function restore(fallback = 'desc') {
+  const position = reader.positions[currentCategory]?.sources[activeFeedId.value ?? 'all']
+  sortOrder.value = position?.sort || fallback
+  visibleCount.value = position?.count || itemsPerPage
+  pendingScroll = position?.scroll || null
+}
+
+function restoreScroll() {
+  if (!pendingScroll || loading.value || !displayedNews.value.length) return
+  window.scrollTo({ top: pendingScroll, behavior: 'instant' })
+  pendingScroll = null
+}
+
+watch([loading, displayedNews], restoreScroll, { flush: 'post' })
+
+function stopProbe() {
+  probe?.abort()
+  probe = null
+  newCount.value = 0
+}
+
+async function checkUpdates() {
+  if (document.hidden || probe || loading.value || !feedsStore.initialized || demoNews.value) return
+  const controller = new AbortController()
+  probe = controller
+  let feeds = feedsStore.selectedFeeds
+  if (activeFeedId.value != null) feeds = feeds.filter(feed => feed.id === activeFeedId.value)
+  try {
+    const count = await countNewArticles(feeds, filteredNews.value, controller.signal)
+    if (!controller.signal.aborted) newCount.value = count
+  } catch {
+    // Slaba veza ne prekida čitanje.
+  } finally {
+    if (probe === controller) probe = null
+  }
+}
+
 const refreshNews = async () => {
+  stopProbe()
+  pendingScroll = null
   demoNews.value = null
   visibleCount.value = itemsPerPage
   try {
@@ -70,6 +131,7 @@ const refreshNews = async () => {
 }
 
 const loadDemoNews = () => {
+  activeFeedId.value = null
   demoNews.value = newsService.getMockNews()
   visibleCount.value = itemsPerPage
 }
@@ -83,19 +145,25 @@ const closeModal = () => {
   selectedNews.value = null
 }
 const handleFeedChange = feedId => {
+  remember()
+  stopProbe()
   sortAnimationGeneration++
   cancelSortAnimations()
   pendingEntrance = true
   isChangingSort.value = true
   closeModal()
+  demoNews.value = null
   activeFeedId.value = feedId
-  visibleCount.value = itemsPerPage
+  restore(sortOrder.value)
+  nextTick(restoreScroll)
 }
 
 watch([expectedKey, () => feedsStore.initialized, () => feedsStore.selectedCategoryId], async (
   [key, initialized, categoryId], previous
 ) => {
   const previousCategoryId = previous?.[2]
+  if (currentCategory && categoryId !== currentCategory) remember()
+  stopProbe()
   sortAnimationGeneration++
   cancelSortAnimations()
   pendingEntrance = true
@@ -104,17 +172,29 @@ watch([expectedKey, () => feedsStore.initialized, () => feedsStore.selectedCateg
   requestKey = key
   demoNews.value = null
   visibleCount.value = itemsPerPage
-  if (categoryId !== previousCategoryId) {
-    activeFeedId.value = null
-    sortOrder.value = 'desc'
-  } else if (activeFeedId.value && !feedsStore.selectedFeeds.some(feed => feed.id === activeFeedId.value)) {
-    activeFeedId.value = null
+  if (initialized) {
+    if (categoryId !== previousCategoryId || !currentCategory) {
+      currentCategory = categoryId
+      activeFeedId.value = reader.positions[categoryId]?.active ?? null
+    }
+    const quick = reader.quickFeed
+    if (quick?.category === categoryId) {
+      activeFeedId.value = quick.id
+      reader.quickFeed = null
+    }
+    if (!feedsStore.selectedFeeds.some(feed => feed.id === activeFeedId.value)) activeFeedId.value = null
+    if (categoryId !== previousCategoryId || !previous?.[1]) restore()
   }
   closeModal()
   if (!initialized) return
   try { await newsService.fetchNews(categoryId) } catch {}
 }, { immediate: true })
-watch(sortOrder, () => { visibleCount.value = itemsPerPage })
+watch(() => reader.quickFeed, quick => {
+  if (quick && quick.category === currentCategory && feedsStore.initialized) {
+    handleFeedChange(quick.id)
+    reader.quickFeed = null
+  }
+})
 watch([loadMoreTrigger, () => displayedNews.value.length], () => {
   observer?.disconnect()
   if (!loadMoreTrigger.value || !hasMore.value) return
@@ -171,6 +251,7 @@ async function setSortOrder(order) {
   cancelSortAnimations()
   pendingEntrance = displayedNews.value.length === 0
   isChangingSort.value = true
+  visibleCount.value = itemsPerPage
   sortOrder.value = order
   await animateTimelineRows('sort', generation)
 }
@@ -206,12 +287,18 @@ const getTimelineColorClass = date => {
 }
 
 onMounted(async () => {
+  poll = window.setInterval?.(checkUpdates, 120000)
+  window.addEventListener?.('pagehide', remember)
   try {
     await feedsStore.ensureReady()
     await tasteStore.init()
   } catch {}
 })
+onBeforeUnmount(remember)
 onUnmounted(() => {
+  clearInterval(poll)
+  stopProbe()
+  window.removeEventListener?.('pagehide', remember)
   sortAnimationGeneration++
   cancelSortAnimations()
   observer?.disconnect()
@@ -235,15 +322,22 @@ onUnmounted(() => {
           d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
       <span>
-        Algoritam još uči što te zanima — za sada prikazujem sve vijesti kronološki.
-        Označi nekoliko članaka srcem ili ih otvori.
+        NewsCombo prilagođava poredak od prve reakcije. Nakon pet reakcija ili otvaranja vidjet ćeš i postotak podudaranja.
       </span>
       <RouterLink to="/taste" class="btn btn-xs btn-ghost whitespace-nowrap shrink-0">Kako učim?</RouterLink>
     </div>
 
+    <button v-if="newCount" class="btn btn-primary btn-sm fixed z-40 left-1/2 -translate-x-1/2 top-20 shadow-lg"
+      @click="setSortNewest(); refreshNews(); $refs.controls.scrollIntoView()">↑ Nove vijesti · {{ newCount }}</button>
     <!-- head -->
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5 px-3 sm:px-0">
+    <div ref="controls" class="scroll-mt-24 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-5 px-3 sm:px-0">
+      <div class="flex items-center gap-3">
       <h2 class="text-xl font-semibold">{{ isComboMode ? 'NewsCombo' : 'Vijesti' }}</h2>
+      <label class="flex items-center gap-2 text-xs">
+        <input type="checkbox" class="toggle toggle-xs toggle-primary" v-model="reader.unreadOnly" @change="reader.save(); visibleCount = itemsPerPage">
+        Nepročitano
+      </label>
+      </div>
       <div class="flex items-center gap-1 w-full sm:w-auto rounded-box bg-base-200/70 border border-base-300 p-1" role="group" aria-label="Sortiranje i osvježavanje vijesti">
         <button v-if="!isComboMode" aria-label="Najnovije" title="Najnovije" @click="setSortNewest" class="btn btn-sm h-8 min-h-8 min-w-8 border shadow-none flex-1 sm:flex-none"
                 :class="sortOrder === 'desc' ? 'btn-primary' : 'bg-base-100 border-base-300'" :aria-pressed="sortOrder === 'desc'">
@@ -371,7 +465,7 @@ onUnmounted(() => {
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
           d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
       </svg>
-      <p class="text-xl opacity-60 mb-4">Nema dostupnih vijesti</p>
+      <p class="text-xl opacity-60 mb-4">{{ reader.unreadOnly && filteredNews.length ? 'Sve je pročitano' : 'Nema dostupnih vijesti' }}</p>
       <div class="flex gap-2 justify-center">
         <button @click="refreshNews()" class="btn btn-sm btn-primary">Osvježi</button>
         <button @click="loadDemoNews" class="btn btn-sm btn-secondary">Demo vijesti</button>

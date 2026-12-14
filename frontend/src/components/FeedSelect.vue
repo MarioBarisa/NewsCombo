@@ -1,5 +1,7 @@
 <script setup>
 import {ref, onMounted, onUnmounted, computed} from 'vue';
+import {Icon} from '@iconify/vue';
+import layersIcon from '@iconify-icons/lucide/layers';
 import {useFeedsStore} from '../stores/feedStore';
 
 const feedsStore = useFeedsStore();
@@ -63,20 +65,6 @@ onUnmounted(() => {
 <template>
   <div class="navbar-center w-full items-center justify-center">
     <div class="hidden md:flex items-center gap-1 flex-wrap justify-center">
-      <!-- NewsCombo personalizirani feed (logo) -->
-      <button
-          @click="selectCategory('combo')"
-          :class="feedsStore.selectedCategoryId === 'combo' ? 'btn-primary' : 'btn-ghost'"
-          class="btn btn-sm"
-          title="NewsCombo — vijesti odabrane posebno za tebe, kronološki"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#f7441f" stroke-width="2" class="h-4 w-4">
-          <path stroke-linecap="round" stroke-linejoin="round"
-            d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
-        </svg>
-        <span class="text-xs sm:text-sm">NewsCombo</span>
-      </button>
-
       <!-- AI sažetak -->
       <button
           @click="selectCategory('ai-summary')"
@@ -91,6 +79,20 @@ onUnmounted(() => {
         <span class="text-xs sm:text-sm">AI Sažetak</span>
       </button>
 
+      <!-- NewsCombo personalizirani feed (logo) -->
+      <button
+          @click="selectCategory('combo')"
+          :class="feedsStore.selectedCategoryId === 'combo' ? 'btn-primary' : 'btn-ghost'"
+          class="btn btn-sm"
+          title="NewsCombo — personalizirani poredak unutar skupina od 10 vijesti"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#f7441f" stroke-width="2" class="h-4 w-4">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
+        </svg>
+        <span class="text-xs sm:text-sm">NewsCombo</span>
+      </button>
+
       <!-- SVI FEEDOVI -->
       <button
           @click="selectCategory('all')"
@@ -98,10 +100,7 @@ onUnmounted(() => {
           class="btn btn-sm"
           title="Sve vijesti iz svih feedova u kronološkom redoslijedu"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-4 w-4">
-          <path stroke-linecap="round" stroke-linejoin="round"
-            d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
-        </svg>
+        <Icon :icon="layersIcon" class="h-4 w-4" aria-hidden="true" />
         <span class="text-xs sm:text-sm">Svi feedovi</span>
       </button>
 
@@ -124,19 +123,6 @@ onUnmounted(() => {
         style="overscroll-behavior-x: contain;"
     >
       <div class="flex items-center gap-2 px-3 py-2 min-w-max">
-        <!-- NewsCombo personalizirani feed (logo) -->
-        <button
-            @click="selectCategory('combo')"
-            :class="feedsStore.selectedCategoryId === 'combo' ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'"
-            class="btn btn-sm whitespace-nowrap flex-shrink-0"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#f7441f" stroke-width="2" class="h-4 w-4">
-            <path stroke-linecap="round" stroke-linejoin="round"
-              d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
-          </svg>
-          NewsCombo
-        </button>
-
         <!-- AI sažetak -->
         <button
             @click="selectCategory('ai-summary')"
@@ -150,12 +136,26 @@ onUnmounted(() => {
           AI Sažetak
         </button>
 
+        <!-- NewsCombo personalizirani feed (logo) -->
+        <button
+            @click="selectCategory('combo')"
+            :class="feedsStore.selectedCategoryId === 'combo' ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'"
+            class="btn btn-sm whitespace-nowrap flex-shrink-0"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#f7441f" stroke-width="2" class="h-4 w-4">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
+          </svg>
+          NewsCombo
+        </button>
+
         <!-- SVI FEEDOVI -->
         <button
             @click="selectCategory('all')"
             :class="feedsStore.selectedCategoryId === 'all' ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'"
             class="btn btn-sm whitespace-nowrap flex-shrink-0"
         >
+          <Icon :icon="layersIcon" class="h-4 w-4" aria-hidden="true" />
           Svi feedovi
         </button>
 

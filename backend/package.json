@@ -22,6 +22,7 @@
     "ipaddr.js": "^2.5.0",
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.9.1",
+    "otpauth": "^9.6.0",
     "rss-parser": "^3.13.0",
     "sanitize-html": "^2.18.2"
   },

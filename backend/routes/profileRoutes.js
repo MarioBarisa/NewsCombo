@@ -58,8 +58,8 @@ export default function createProfileRoutes(db) {
     const router = express.Router();
     const collection = db.collection("taste_profiles");
 
-    // Unique index na userId (jedan profil po korisniku) — jednom, fire-and-forget
-    collection.createIndex({ userId: 1 }, { unique: true }).catch(() => {});
+    // Jedinstvenost štiti istodobno stvaranje profila.
+    const indexed = collection.createIndex({ userId: 1 }, { unique: true }).then(() => true, () => false);
 
     // GET /api/profile — dohvati profil prijavljenog korisnika
     router.get("/api/profile", async (req, res) => {
@@ -74,7 +74,7 @@ export default function createProfileRoutes(db) {
         }
     });
 
-    // PUT /api/profile — spremi (upsert) profil s klijenta
+    // Spremi samo očekivanu verziju profila.
     router.put("/api/profile", async (req, res) => {
         try {
             const size = Buffer.byteLength(JSON.stringify(req.body?.profile || {}));
@@ -87,13 +87,39 @@ export default function createProfileRoutes(db) {
                 return res.status(400).json({ error: "Neispravan profil" });
             }
 
-            await collection.updateOne(
-                { userId: req.user.userId },
-                { $set: { ...profile, userId: req.user.userId, updatedAt: new Date() } },
-                { upsert: true }
-            );
+            const { baseVersion = 0, writeId } = req.body;
+            if (!Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion >= 8640000000000000 ||
+                (writeId !== undefined && (typeof writeId !== 'string' || writeId.length > 64))) {
+                return res.status(400).json({ error: "Neispravna verzija profila" });
+            }
 
-            res.status(200).json({ poruka: "Profil spremljen" });
+            const userId = req.user.userId;
+            const updatedAt = new Date(Math.max(Date.now(), baseVersion + 1));
+            const data = { ...profile, userId, updatedAt, writeId: writeId || null };
+            let conflict = false;
+            if (baseVersion === 0) {
+                if (!await indexed) return res.status(503).json({ error: "Indeks profila nije dostupan" });
+                try {
+                    await collection.insertOne(data);
+                } catch (error) {
+                    if (error.code !== 11000) {
+                        return res.status(500).json({ error: "Greška pri spremanju profila", details: error.message });
+                    }
+                    conflict = true;
+                }
+            } else {
+                const result = await collection.updateOne(
+                    { userId, updatedAt: new Date(baseVersion) },
+                    { $set: data }
+                );
+                conflict = !result.matchedCount;
+            }
+            if (conflict) {
+                const latest = await collection.findOne({ userId }, { projection: { _id: 0, userId: 0 } });
+                return res.status(409).json({ profile: latest });
+            }
+
+            res.status(200).json({ poruka: "Profil spremljen", updatedAt });
         } catch (error) {
             res.status(500).json({ error: "Greška pri spremanju profila", details: error.message });
         }

@@ -2,6 +2,36 @@
   <div class="container mx-auto p-6 max-w-4xl">
     <h1 class="text-3xl font-bold mb-6">Postavke</h1>
 
+    <section class="card bg-base-200 shadow-xl mb-6">
+      <div class="card-body">
+        <h2 class="card-title">Čitanje</h2>
+        <template v-if="reader.canSwipe">
+          <label class="flex items-center justify-between gap-3 py-2">Geste na člancima
+            <input type="checkbox" class="toggle toggle-primary" v-model="reader.gestures" @change="reader.save">
+          </label>
+          <p class="opacity-70">Povuci karticu udesno za srce ili ulijevo za spremanje.</p>
+        </template>
+        <button class="btn btn-sm btn-outline w-fit mt-2" :disabled="!reader.read.size" @click="clearRead">Označi sve kao nepročitano</button>
+      </div>
+    </section>
+    <section class="card hidden md:block bg-base-200 shadow-xl mb-6">
+      <div class="card-body">
+        <h2 class="card-title">Tipkovnički prečaci</h2>
+        <div class="grid grid-cols-2 gap-x-8 gap-y-4 mt-2">
+          <div v-for="group in shortcuts" :key="group.title" :class="{ 'row-span-2': group.title === 'U članku' }">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/65 mb-1">{{ group.title }}</h3>
+            <dl class="divide-y divide-base-content/10">
+              <div v-for="[action, keys] in group.items" :key="action" class="flex items-center justify-between gap-2 py-2">
+                <dt>{{ action }}</dt>
+                <dd class="flex shrink-0 gap-1">
+                  <kbd v-for="key in keys" :key="key" class="kbd kbd-sm">{{ key }}</kbd>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
     <!-- Veličina teksta -->
     <div class="card bg-base-200 shadow-xl mb-6">
       <div class="card-body">
@@ -42,9 +72,18 @@
 
     <div class="card bg-base-200 shadow-xl mb-6">
       <div class="card-body">
+        <h2 class="card-title">Sučelje</h2>
+        <label class="flex items-center justify-between gap-4 cursor-pointer border-b border-base-content/10 py-3">
+          <span>
+            <span class="font-semibold">Sakrij dnevni pregled</span>
+            <span class="block text-sm opacity-70 mt-1">Sakrij pozdrav i broj nepročitanih vijesti na početnoj stranici.</span>
+          </span>
+          <input type="checkbox" class="toggle toggle-primary shrink-0" :checked="!reader.daily"
+            @change="reader.daily = !$event.target.checked; reader.save()" />
+        </label>
         <label class="flex items-center justify-between gap-4 cursor-pointer">
           <span>
-            <span class="card-title">Animacije vijesti</span>
+            <span class="font-semibold">Animacije vijesti</span>
             <span class="block text-sm opacity-70 mt-2">Animiraj promjene redoslijeda i prijelaze istaknutih vijesti.</span>
           </span>
           <input type="checkbox" class="toggle toggle-primary shrink-0"
@@ -97,6 +136,37 @@
 </template>
 
 <script setup>
+import { useReaderStore } from '../stores/readerStore'
+const shortcuts = [
+  { title: 'U aplikaciji', items: [
+    ['Pretraži', ['⌘ K', 'Ctrl K', '/']],
+    ['Brza promjena feeda', ['G']],
+    ['Poništi zadnju radnju (5 s)', ['Z']]
+  ] },
+  { title: 'U članku', items: [
+    ['Uključi ili isključi fokus', ['F']],
+    ['Smanji tekst', ['−']],
+    ['Povećaj tekst', ['+', '=']],
+    ['Promijeni font', ['T']],
+    ['Zatvori članak', ['Esc']]
+  ] },
+  { title: 'U pretrazi', items: [
+    ['Pomakni odabir', ['↑', '↓']],
+    ['Otvori odabir', ['Enter']],
+    ['Zatvori pretragu', ['Esc']]
+  ] }
+]
+
+const reader = useReaderStore()
+function clearRead() {
+  const previous = reader.read
+  reader.read = new Set()
+  reader.save()
+  reader.notify('Oznake čitanja uklonjene.', () => {
+    reader.read = new Set([...previous, ...reader.read])
+    reader.save()
+  })
+}
 import { useThemeStore } from '../stores/theme'
 
 const themeStore = useThemeStore()

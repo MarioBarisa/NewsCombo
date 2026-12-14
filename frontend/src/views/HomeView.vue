@@ -3,6 +3,7 @@ import { computed, ref, onMounted } from 'vue';
 import { useFeedsStore } from '../stores/feedStore';
 import { useNewsGlobal } from '../Services/NewsGlobal.js';
 import GlobalVijestiBanner from '../components/GlobalVijestiBanner.vue';
+import DailyOverview from '../components/DailyOverview.vue';
 import FeedSelect from '../components/FeedSelect.vue';
 import NewsTimeline from '../components/NewsTimeline.vue';
 import AISummaryView from '../views/AISummaryView.vue';
@@ -144,7 +145,8 @@ function handleSkipSetup() {
       </form>
     </dialog>
     <section class="px-1 sm:px-4 pt-4 pb-2">
-      <GlobalVijestiBanner></GlobalVijestiBanner>
+      <GlobalVijestiBanner />
+      <DailyOverview />
     </section>
     <div class="divider my-0 opacity-30"></div>
     <section class="px-1 sm:px-4 pb-4">

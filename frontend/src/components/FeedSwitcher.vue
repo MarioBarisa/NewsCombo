@@ -1,4 +1,5 @@
 <script setup>
+import { faviconUrl } from '../Services/favicon.js';
 import { computed } from 'vue';
 import { useFeedsStore } from '../stores/feedStore';
 
@@ -40,12 +41,6 @@ const getFeedDomain = (feed) => {
   }
 };
 
-const getFaviconUrl = (feed) => {
-  const domain = getFeedDomain(feed);
-  // DDG ip3 rijetko vraća 404 (za razliku od google s2/favicons redirecta)
-  return domain ? `https://icons.duckduckgo.com/ip3/${domain}.ico` : '';
-};
-
 const onFaviconError = (event) => {
   event.target.style.display = 'none';
 };
@@ -53,9 +48,9 @@ const onFaviconError = (event) => {
 </script>
 
 <template>
-  <div v-if="categoryFeeds.length > 0" class="feed-switcher">
+  <div v-if="categoryFeeds.length > 0" class="feed-switcher mb-4 sm:mb-5">
     <!-- Desktop verzija -->
-    <div class="hidden md:block mb-4">
+    <div class="hidden md:block">
       <div class="desktop-source-grid">
         <button
           v-for="feed in categoryFeeds"
@@ -67,8 +62,8 @@ const onFaviconError = (event) => {
           :title="`Prikaži samo vijesti iz ${feed.name}`"
         >
           <img
-            v-if="getFaviconUrl(feed)"
-            :src="getFaviconUrl(feed)"
+            v-if="faviconUrl(getFeedDomain(feed))"
+            :src="faviconUrl(getFeedDomain(feed))"
             :alt="`${feed.name} favicon`"
             class="w-4 h-4 rounded-sm flex-shrink-0"
             loading="lazy"
@@ -83,7 +78,7 @@ const onFaviconError = (event) => {
     </div>
 
     <!-- Mobile verzija -->
-    <div class="md:hidden mb-4">
+    <div class="md:hidden">
       <div class="form-control">
         <select
           :value="props.activeFeedId ?? ''" aria-label="Odaberi izvor vijesti"
